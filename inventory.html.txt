@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Grocery Inventory Scanner</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#4CAF50" />
+<link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIkdyb2NlcnkgSW52ZW50b3J5IiwKICAic2hvcnRfbmFtZSI6ICJHcm9jZXJpZXMiLAogICJzdGFydF91cmwiOiAiLi9pbnZlbnRvcnkuaHRtbCIsCiAgImRpc3BsYXkiOiAic3RhbmRhbG9uZSIsCiAgImJhY2tncm91bmRfY29sb3IiOiIjZjdmN2Y3IiwKICAidGhlbWVfY29sb3IiOiIjNENBRjUwIiwKICAiaWNvbnMiOiBbCiAgICB7ICJzcmMiOiAiZGF0YTppbWFnZS9zdmcreG1sLCUzQ3N2ZyB3aWR0aD0iMTkyIiBoZWlnaHQ9IjE5MiIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIiUzRSUzQ2NpcmNsZSBjeD0iOTYiIGN5PSI5NiIgcj0iODgiIGZpbGw9IiM0Q0FGNTAiLz4lM0N0ZXh0IHg9Ijk2IiB5PSIxMTAiIGZvbnQtc2l6ZT0iMTAwIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIiBmaWxsPSJ3aGl0ZSI+8J+lizwvdGV4dD4lM0Mvc3ZnPg==",CiAgICAic2l6ZXMiOiIxOTJ4MTkyIiwidHlwZSI6ImltYWdlL3N2Zyt4bWwifQogIF0KfQ==" />
+<style>
+:root{--bg:#f7f7f7;--fg:#222;--accent:#4CAF50;--danger:#e53935;--warn:#ffb300}
+@media(prefers-color-scheme:dark){
+:root{--bg:#121212;--fg:#eee;--accent:#66bb6a}
+body{background:var(--bg);color:var(--fg)}
+tr.expires-soon{background:#4a3c00!important}
+}
+body{margin:0;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
+h1{margin:.5rem 0;font-size:1.4rem}
+.controls{display:flex;gap:.5rem;flex-wrap:wrap;padding:.5rem;background:var(--bg);border-bottom:1px solid #4444}
+input,select,button{padding:.45rem .6rem;font-size:.95rem;border:1px solid #888;border-radius:4px;background:var(--bg);color:var(--fg)}
+button{cursor:pointer;background:var(--accent);color:#fff;border:none}
+button.danger{background:var(--danger)}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{padding:.4rem;border:1px solid #888}
+th{background:#0002}
+tr.expires-soon{background:#fff3cd}
+#scanner{position:fixed;inset:0;z-index:999;background:#000;display:none;flex-direction:column}
+#interactive{flex:1}
+#scanner footer{text-align:center;padding:.5rem}
+#scanner footer button{background:var(--danger)}
+.hide{display:none}
+</style>
+</head>
+<body>
+
+<h1>🛒 Grocery Inventory</h1>
+
+<div class="controls">
+  <input id="search" placeholder="Search…" />
+  <select id="filterCat"><option value="">All categories</option></select>
+  <button id="scanBtn">📷 Scan barcode</button>
+  <button id="exportBtn">Export CSV</button>
+  <label><input type="checkbox" id="expiryToggle"> ≤7 d</label>
+</div>
+
+<table id="table">
+  <thead>
+    <tr>
+      <th>Name</th><th>Qty</th><th>Unit</th><th>Category</th><th>Expiry</th><th>Notes</th><th></th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+
+<template id="rowTemplate">
+  <tr>
+    <td class="name"></td><td class="qty"></td><td class="unit"></td>
+    <td class="cat"></td><td class="exp"></td><td class="notes"></td>
+    <td><button class="del danger">✖</button></td>
+  </tr>
+</template>
+
+<div id="scanner">
+  <div id="interactive" class="viewport"></div>
+  <footer><button id="closeScanner">Cancel</button></footer>
+</div>
+
+<!-- Barcode library -->
+<script src="https://cdn.jsdelivr.net/npm/quagga@0.12.1/dist/quagga.min.js"></script>
+<script>
+/* ========== tiny MVC + barcode + PWA ========== */
+const LS_KEY = 'grocery-inv-v2';
+let items = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+
+const $ = q => document.querySelector(q);
+const tbody = $('#table tbody');
+const template = $('#rowTemplate');
+
+function save(){ localStorage.setItem(LS_KEY, JSON.stringify(items)); }
+
+function render(){
+  const s = $('#search').value.trim().toLowerCase();
+  const cat = $('#filterCat').value;
+  const expOnly = $('#expiryToggle').checked;
+  const now = Date.now(), seven = 7*24*60*60*1000;
+
+  tbody.innerHTML = '';
+  const fr = document.createDocumentFragment();
+
+  items.forEach((it,i)=>{
+    if(s && !it.name.toLowerCase().includes(s)) return;
+    if(cat && it.cat!==cat) return;
+    if(expOnly && (!it.exp || new Date(it.exp)-now > seven)) return;
+
+    const row = template.content.cloneNode(true);
+    row.querySelector('.name').textContent  = it.name;
+    row.querySelector('.qty').textContent   = it.qty;
+    row.querySelector('.unit').textContent  = it.unit;
+    row.querySelector('.cat').textContent   = it.cat;
+    row.querySelector('.notes').textContent = it.notes||'';
+    const expCell = row.querySelector('.exp');
+    if(it.exp){
+      const d = new Date(it.exp);
+      expCell.textContent = d.toLocaleDateString();
+      if(d-now <= seven) row.querySelector('tr').classList.add('expires-soon');
+    }else expCell.textContent = '-';
+    row.querySelector('.del').onclick = ()=>{ items.splice(i,1); save(); render(); };
+    fr.appendChild(row);
+  });
+  tbody.appendChild(fr);
+}
+
+function categories(){
+  const set = new Set(items.map(x=>x.cat));
+  const sel = $('#filterCat');
+  sel.innerHTML = '<option value="">All categories</option>';
+  [...set].sort().forEach(c=>{
+    const o = document.createElement('option'); o.value=c; o.textContent=c; sel.appendChild(o);
+  });
+}
+
+/* ---------- barcode ---------- */
+$('#scanBtn').onclick = ()=> startScanner();
+$('#closeScanner').onclick = ()=> stopScanner();
+
+function startScanner(){
+  $('#scanner').style.display = 'flex';
+  Quagga.init({
+    inputStream : { name: "Live", type: "LiveStream", target: $('#interactive'), constraints:{ facingMode:"environment" } },
+    decoder : { readers : ["ean_13_reader","ean_8_reader","upc_reader"] }
+  }, err => {
+    if(err){ alert('Camera error: '+err); stopScanner(); return; }
+    Quagga.start();
+  });
+  Quagga.onDetected(result=>{
+    const code = result.codeResult.code;
+    stopScanner(); fetchProduct(code);
+  });
+}
+function stopScanner(){ Quagga.stop(); $('#scanner').style.display = 'none'; }
+
+async function fetchProduct(barcode){
+  try{
+    const r = await fetch(`https://world.openfoodfacts.org/api/v0/product/${barcode}.json`);
+    const data = await r.json();
+    if(data.status!==1){ manualAdd(barcode); return; }
+    const p = data.product;
+    const sug = {
+      name: p.product_name || p.brands || 'Unknown',
+      qty:  p.quantity   || '',
+      cat:  p.categories ? p.categories.split(',')[0].trim() : 'General',
+      brand: p.brands || ''
+    };
+    const name  = prompt('Name', sug.name) || sug.name;
+    const qty   = prompt('Qty / weight', sug.qty) || '1';
+    const unit  = guessUnit(qty);
+    const cat   = prompt('Category', sug.cat) || sug.cat;
+    const exp   = prompt('Expiry (YYYY-MM-DD, leave empty for none)');
+    const notes = prompt('Notes', sug.brand ? 'Brand: '+sug.brand : '');
+    items.push({name, qty, unit, cat, exp, notes}); save(); categories(); render();
+  }catch(e){ manualAdd(barcode); }
+}
+function manualAdd(barcode){
+  const name=prompt('Product name (barcode '+barcode+')'); if(!name) return;
+  const qty=prompt('Qty?','1'); const unit=prompt('Unit?','pcs'); const cat=prompt('Category?','General');
+  const exp=prompt('Expiry (YYYY-MM-DD, leave empty for none)'); const notes=prompt('Notes?');
+  items.push({name, qty, unit, cat, exp, notes}); save(); categories(); render();
+}
+function guessUnit(q){ if(/kg|g|mg/i.test(q)) return 'g'; if(/l|ml|cl/i.test(q)) return 'ml'; return 'pcs'; }
+
+/* ---------- export ---------- */
+$('#exportBtn').onclick = ()=>{
+  const hdr = ['Name','Qty','Unit','Category','Expiry','Notes'];
+  const csv = [hdr.join(',')];
+  items.forEach(it=>{
+    csv.push([it.name,it.qty,it.unit,it.cat,it.exp||'',it.notes||''].map(v=>`"${v}"`).join(','));
+  });
+  const blob = new Blob([csv.join('\n')],{type:'text/csv'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'grocery-inventory.csv';
+  a.click();
+};
+
+/* ---------- filters ---------- */
+$('#search').oninput = render;
+$('#filterCat').onchange = render;
+$('#expiryToggle').onchange = render;
+
+/* ---------- PWA sw ---------- */
+if('serviceWorker' in navigator){
+  const sw = `
+    self.addEventListener('install', e => {
+      e.waitUntil(caches.open('grocery-v2').then(c => c.addAll(['./inventory.html']))));
+    });
+    self.addEventListener('fetch', e => {
+      e.respondWith(caches.match(e.request).then(r => r || fetch(e.request)));
+    });
+  `;
+  const blob = new Blob([sw],{type:'application/javascript'});
+  const url = URL.createObjectURL(blob);
+  navigator.serviceWorker.register(url);
+}
+
+/* ---------- init ---------- */
+categories(); render();
+</script>
+</body>
+</html>
